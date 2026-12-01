@@ -34,7 +34,9 @@ const state = {
   slideIndex: 0,
   totalSlides: 8,
   explorerTab: "books",
-  isStandalone: Boolean(window.__EMBEDDED_WRAPPED__)
+  isStandalone: Boolean(window.__EMBEDDED_WRAPPED__),
+  lastPngUrl: null,
+  lastPngFile: null
 };
 
 const el = (id) => document.getElementById(id);
@@ -437,6 +439,16 @@ function renderStories() {
   if (expBtn) expBtn.addEventListener("click", () => switchMode("explorer"));
 }
 
+function fitCanvasText(ctx, text, maxWidth, startPx, weight = "800") {
+  let size = startPx;
+  while (size > 24) {
+    ctx.font = `${weight} ${size}px sans-serif`;
+    if (ctx.measureText(text).width <= maxWidth) break;
+    size -= 2;
+  }
+  return ctx.font;
+}
+
 function downloadSummaryCardPng() {
   const w = state.wrapped;
   const canvas = el("share-canvas");
@@ -477,7 +489,7 @@ function downloadSummaryCardPng() {
     ctx.font = "600 30px sans-serif";
     ctx.fillText(label, 115, y);
     ctx.fillStyle = "#ffd166";
-    ctx.font = "800 44px sans-serif";
+    fitCanvasText(ctx, val, width - 230, 44, "800");
     ctx.fillText(val, 115, y + 58);
     y += 175;
   });
@@ -486,10 +498,34 @@ function downloadSummaryCardPng() {
   ctx.font = "500 26px sans-serif";
   ctx.fillText("Generado con Book Wrapped", 88, height - 90);
 
-  const link = document.createElement("a");
-  link.download = `book_wrapped_${w.year}.png`;
-  link.href = canvas.toDataURL("image/png");
-  link.click();
+  const filename = `book_wrapped_${w.year}.png`;
+  canvas.toBlob((blob) => {
+    if (!blob) return;
+    if (state.lastPngUrl) URL.revokeObjectURL(state.lastPngUrl);
+    const blobUrl = URL.createObjectURL(blob);
+    state.lastPngUrl = blobUrl;
+    state.lastPngFile = new File([blob], filename, { type: "image/png" });
+
+    const previewImg = el("png-preview-img");
+    previewImg.src = blobUrl;
+
+    const dlLink = el("btn-download-png-link");
+    dlLink.href = blobUrl;
+    dlLink.download = filename;
+
+    const shareBtn = el("btn-share-png");
+    const canNativeShare = Boolean(
+      navigator.canShare && navigator.canShare({ files: [state.lastPngFile] })
+    );
+    shareBtn.classList.toggle("hidden", !canNativeShare);
+
+    el("png-modal").classList.remove("hidden");
+
+    // En escritorio (donde no hay hoja de compartir nativa), lanza también la descarga directa
+    if (!canNativeShare) {
+      dlLink.click();
+    }
+  }, "image/png");
 }
 
 function renderExplorer() {
@@ -715,6 +751,25 @@ function wireEvents() {
       document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
       renderExplorer();
     });
+  });
+
+  const pngModal = el("png-modal");
+  el("btn-close-png-modal").addEventListener("click", () => pngModal.classList.add("hidden"));
+  pngModal.addEventListener("click", (e) => {
+    if (e.target === pngModal) pngModal.classList.add("hidden");
+  });
+  el("btn-share-png").addEventListener("click", async () => {
+    if (!state.lastPngFile || !navigator.share) return;
+    try {
+      await navigator.share({
+        files: [state.lastPngFile],
+        title: `Book Wrapped ${state.wrapped?.year || ""}`.trim()
+      });
+    } catch (err) {
+      if (err && err.name !== "AbortError") {
+        alert("Mantén pulsada la imagen de arriba para guardarla en Fotos.");
+      }
+    }
   });
 }
 
